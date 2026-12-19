@@ -1,0 +1,35 @@
+# Digital Fennec overlay for Tuff (spock-154056-d60a, 2026-12-19).
+# Use: COMPOSE_FILE=docker-compose.prod.yml:docker-compose.fennec.yml  (set in the server's env file)
+# Host: dazzling-grove, shares the box with Postiz, n8n and Twenty, so: hard memory limits (about 1.5 GB total),
+# no Caddy of ours (the host Caddy in /home/ploi/containers/caddy serves tasks.fennec.digital over proxy-network),
+# no published ports, shared_buffers cut to fit the Postgres limit.
+services:
+  caddy:
+    profiles: ['caddy']   # off: the host Caddy holds 80/443
+
+  postgres:
+    mem_limit: 400m
+    command:
+      - postgres
+      - -c
+      - max_connections=100
+      - -c
+      - shared_buffers=128MB
+
+  app:
+    mem_limit: 700m
+    environment:
+      NODE_OPTIONS: --max-old-space-size=450
+    networks:
+      default:
+      proxy-network:
+        aliases: [tuff_app]
+
+  worker:
+    mem_limit: 400m
+    environment:
+      NODE_OPTIONS: --max-old-space-size=256
+
+networks:
+  proxy-network:
+    external: true
