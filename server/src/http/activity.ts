@@ -3,6 +3,7 @@ import type { Tx } from '../db.js'
 import { originOf, type AuthContext } from '../auth/context.js'
 import { emit } from '../webhooks.js'
 import { publish } from '../realtime.js'
+import { helperMeta } from './adminHelper.js'
 
 /** What a project's Slack channel hears of. */
 const SLACK_NEWS = new Set(['task.create', 'task.update', 'task.comment', 'post.create'])
@@ -64,7 +65,7 @@ export async function record(
     values (${uuidv7()}, ${ctx.workspaceId}, ${about.projectId ?? null}, ${ctx.actorId},
             ${action}, ${about.objectType ?? null}::object_kind, ${about.objectId ?? null},
             ${originOf(ctx)}::origin_kind,
-            ${tx.json((about.meta ?? {}) as never)}, ${kept})`
+            ${tx.json({ ...(about.meta ?? {}), ...helperMeta(ctx) } as never)}, ${kept})`
 
   /*
    * And owed to GitHub, when the task's project syncs its issues.

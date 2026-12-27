@@ -483,6 +483,7 @@ function Body({
       return (
         <Tokens
           agents={can.includes('agent.use')}
+          owner={me.role === 'owner'}
           {...(can.includes('workspace.billing') ? { onSettings: () => navigate({ view: 'settings', section: 'plan' }) } : {})}
         />
       )

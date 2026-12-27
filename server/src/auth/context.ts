@@ -6,6 +6,7 @@ import { verifyAccessToken } from './tokens.js'
 import { hashToken } from './crypto.js'
 import { PER_PERSON, spend, workspaceAllowance } from '../http/limits.js'
 import { edition } from '../edition.js'
+import { helperOn } from '../http/adminHelper.js'
 
 /**
  * Who is asking, and with what.
@@ -108,6 +109,8 @@ export type AuthContext = {
       rest. */
   tokenProjectIds: string[]
   tokenId?: string
+  /** Fennec: the owner's admin helper key — `can()` answers it from `DELEGATED_MAY`. From the token's row, never a header. */
+  delegated?: boolean
   /** The sign-in this request came under, when its token says — which of
       the person's devices is asking. */
   sessionId?: string
@@ -308,8 +311,10 @@ export async function authenticate(header: string | undefined, { here = true }: 
         project_ids: string[]
         read_only: boolean | null
         run_id: string | null
+        delegated: boolean | null
       }[]
-    >`select * from auth_lookup_api_token(${hashToken(token)})`
+      /* Fennec: a helper key is found only while the server's switch is on. */
+    >`select * from auth_lookup_api_token(${hashToken(token)}, ${helperOn()})`
     if (!row) return null
     const ctx = await load(row.actor_id, row.workspace_id, true, row.project_ids ?? [])
     /* An agent calling with its token is an agent at work: its dot is green
@@ -323,6 +328,7 @@ export async function authenticate(header: string | undefined, { here = true }: 
           ...(row.read_only === true || row.run_id ? { readOnly: true } : {}),
           /* A trial run's own token. */
           ...(row.run_id ? { trialRun: row.run_id } : {}),
+          ...(row.delegated === true ? { delegated: true } : {}),
         }
       : null
   }
@@ -506,6 +512,8 @@ export function allow(ctx: AuthContext, action: z.infer<typeof Action>, about: P
     readOnly: ctx.readOnly === true,
     /* Nor a trial's token one that writes anything at all. */
     trialRun: Boolean(ctx.trialRun),
+    /* Nor a helper key a plain owner's token (Fennec). */
+    delegated: ctx.delegated === true,
   })
 }
 

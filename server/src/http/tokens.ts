@@ -5,6 +5,7 @@ import { asAuthActor, withActor } from '../db.js'
 import { allow, type AuthContext } from '../auth/context.js'
 import { agentsHeld } from '../ceilings.js'
 import { issueOwnToken, MAX_LIVE_TOKENS, revokeApiToken } from '../auth/flows.js'
+import { HELPER_MAX_DAYS, helperOn } from './adminHelper.js'
 
 type Vars = { ctx: AuthContext }
 export const tokens = new Hono<{ Variables: Vars }>()
@@ -35,7 +36,7 @@ tokens.get('/tokens', async (c) => {
     (tx) =>
       // token_hash is not in this list and could not be: the column grant was
       // revoked, so the database refuses it rather than trusting the select.
-      tx`select id, name, project_ids, created_at, last_used_at, expires_at, revoked_at, read_only
+      tx`select id, name, project_ids, created_at, last_used_at, expires_at, revoked_at, read_only, delegated
        from api_token
        where actor_id = ${ctx.actorId} and deleted_at is null
          /* Not a trial run's own, made and spent by the runner. */
@@ -54,12 +55,27 @@ tokens.post('/tokens', async (c) => {
     .object({
       name: z.string().min(1).max(100),
       project_ids: z.array(z.uuid()).max(50).default([]),
-      ttl_days: z.number().int().min(1).max(365).default(90),
+      ttl_days: z.number().int().min(1).max(365).optional(),
       /* Reads and never writes. */
       read_only: z.boolean().default(false),
+      /* Fennec: the admin helper key (`adminHelper.ts`). */
+      delegated: z.boolean().default(false),
     })
     .safeParse(await c.req.json().catch(() => ({})))
   if (!body.success) return c.json({ error: { code: 'invalid' } }, 400)
+  const ttlDays = body.data.ttl_days ?? (body.data.delegated ? HELPER_MAX_DAYS : 90)
+  /* Fennec: made by the owner, in a session of their own, while the server's switch is on;
+     30 days at most, for every project, never read-only. */
+  if (body.data.delegated) {
+    if (!helperOn()) return c.json({ error: { code: 'forbidden', message: 'The admin helper is off on this server.' } }, 403)
+    if (!ctx.sessionId || ctx.role !== 'owner' || ctx.agent) {
+      return c.json({ error: { code: 'forbidden', message: 'Only the owner can make an admin helper key, signed in.' } }, 403)
+    }
+    if (body.data.project_ids.length > 0 || body.data.read_only) return c.json({ error: { code: 'invalid' } }, 400)
+    if (ttlDays > HELPER_MAX_DAYS) {
+      return c.json({ error: { code: 'invalid', message: 'An admin helper key lasts 30 days at most.' } }, 400)
+    }
+  }
   /*
    * Narrowed to some projects: each one a project this person can open, in
    * this workspace, or the same answer as for one that is not there. Kept
@@ -85,9 +101,10 @@ tokens.post('/tokens', async (c) => {
     ctx.workspaceId,
     body.data.name,
     projects,
-    body.data.ttl_days,
+    ttlDays,
     ctx.checkedAt ?? null,
     body.data.read_only,
+    body.data.delegated,
   )
   /* At most `MAX_LIVE_TOKENS` live at once. */
   if (!token) {

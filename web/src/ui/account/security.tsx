@@ -8,6 +8,7 @@ import { Create } from '../Create.jsx'
 import { SectionHead, Button, Empty, Panel, Hairline, RowActions, InboxCode } from '../kit.jsx'
 import { type Token, day, type Factor, field, fieldStyle } from '../Account.jsx'
 import { Line } from './line.jsx'
+import { AdminHelperCreate, HELPER } from './adminHelper.jsx'
 
 /**
  * Tokens: how an agent gets in, under the person's own name.
@@ -18,7 +19,7 @@ import { Line } from './line.jsx'
  * server — so the product's headline difference was unreachable from the
  * product.
  */
-export function Tokens({ agents = true, onSettings }: { agents?: boolean; onSettings?: () => void }) {
+export function Tokens({ agents = true, onSettings, owner = false }: { agents?: boolean; onSettings?: () => void; owner?: boolean }) {
   /* `null` until the first answer — see `Empty` in the kit. */
   const [tokens, setTokens] = useState<Token[] | null>(() => known<{ tokens: Token[] }>('/tokens')?.tokens ?? null)
   const [fresh, setFresh] = useState<string | null>(null)
@@ -56,6 +57,18 @@ export function Tokens({ agents = true, onSettings }: { agents?: boolean; onSett
       {/* Under the heading's own inset and at the size every section's
           words are, not twelve pixels reaching past the heading's edge. */}
       <p className="mt-1 px-1 text-sm leading-[18px] text-ink-3">{W.tokensAbout}</p>
+      {/* Fennec: the owner's admin helper key. */}
+      {owner && (
+        <div className="mt-2 flex items-center justify-between gap-3 px-1">
+          <p className="text-sm leading-[18px] text-ink-3">{HELPER.about}</p>
+          <AdminHelperCreate
+            onMade={async (token) => {
+              setFresh(token)
+              await load()
+            }}
+          />
+        </div>
+      )}
       {/* An agent on the web connects by address and needs no token made
           here. Its token is listed below once
           it is connected, and revoking it disconnects it. */}
@@ -95,6 +108,11 @@ export function Tokens({ agents = true, onSettings }: { agents?: boolean; onSett
                   <span className="flex min-w-px flex-1 items-center gap-2">
                     <span className="min-w-px truncate text-ink">{t.name}</span>
                     {/* Read only. */}
+                    {(t as Token & { delegated?: boolean }).delegated && (
+                      <span data-testid="token-admin-helper" className="shrink-0 rounded-full px-2 text-sm leading-6 bg-sunken text-ink-2">
+                        {HELPER.badge}
+                      </span>
+                    )}
                     {t.read_only && (
                       <span data-testid="token-read-only" className="shrink-0 rounded-full px-2 text-sm leading-6 bg-sunken text-ink-2">
                         {W.readOnly}
