@@ -270,3 +270,20 @@ test('ten at once under the cap: exactly the uses left get through', async () =>
   assert.equal(all.filter((r) => r.status === 201).length, 3)
   assert.equal(all.filter((r) => r.status === 429).length, 7)
 })
+
+test('a refused request is logged once per key and path a minute, never its body', async () => {
+  const { project, helper, helperId } = await setUp('RefusedLog')
+  const rows = () =>
+    owner<{ meta: Record<string, unknown>; at: Date }[]>`
+      select meta, at from security_event where kind = 'admin_helper_refused' and meta->>'token_id' = ${helperId}`
+  assert.equal((await send('DELETE', `/api/projects/${project}`, helper)).status, 403)
+  const one = await rows()
+  assert.equal(one.length, 1)
+  assert.deepEqual(one[0]!.meta, { token_id: helperId, via: 'admin_helper', method: 'DELETE', path: `/api/projects/${project}` })
+  assert.ok(one[0]!.at instanceof Date)
+  const ten = await Promise.all(Array.from({ length: 10 }, () => send('DELETE', `/api/projects/${project}`, helper)))
+  assert.ok(ten.every((r) => r.status === 403))
+  assert.equal((await rows()).length, 1, 'a flood is one row a minute')
+  const [p] = await owner<{ deleted_at: Date | null }[]>`select deleted_at from project where id = ${project}`
+  assert.equal(p?.deleted_at, null)
+})

@@ -93,6 +93,30 @@ export async function helperUse(ctx: AuthContext, method: string, path: string):
   })
 }
 
+/**
+ * A request the gate refused, written to the owner's security record: the
+ * key, the method, the path and the time, never the body. One row per key
+ * and path a minute at most, under a lock, so a flood cannot fill the table.
+ */
+export async function helperRefused(ctx: AuthContext, method: string, path: string): Promise<void> {
+  const tokenId = ctx.tokenId
+  if (!tokenId) return
+  const where = path.slice(0, 500)
+  await withActor(ctx.actorId, ctx.workspaceId, async (tx) => {
+    await tx`select pg_advisory_xact_lock(hashtextextended(${`admin_helper_refused:${tokenId}:${where}`}, 0))`
+    const [seen] = await tx<{ yes: boolean }[]>`
+      select exists (select 1 from security_event
+        where workspace_id = ${ctx.workspaceId} and kind = 'admin_helper_refused'
+          and meta->>'token_id' = ${tokenId} and meta->>'path' = ${where}
+          and at > now() - interval '1 minute') as yes`
+    if (seen?.yes) return
+    await tx`
+      insert into security_event (id, workspace_id, actor_id, kind, meta)
+      values (${uuidv7()}, ${ctx.workspaceId}, ${ctx.actorId}, 'admin_helper_refused',
+              ${tx.json({ token_id: tokenId, via: 'admin_helper', method, path: where } as never)})`
+  })
+}
+
 /** What `record()` adds to an activity line written through the key. */
 export function helperMeta(ctx: AuthContext): Record<string, unknown> {
   return ctx.delegated && ctx.tokenId ? { token_id: ctx.tokenId, via: 'admin_helper' } : {}
