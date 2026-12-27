@@ -19,6 +19,7 @@ import { cleanDoing, inRoom, liveStatuses, sayDoing, statusByAgent, stopDoing, s
 import { connectorOf, mayGive, mayStopAgent, stoppableHere, workFromSaid, type WorkFrom } from '../intake.js'
 import { AGENT_CONCURRENCY_MOST, AGENT_INSTRUCTIONS_MOST, AGENT_MODEL, AgentThinking, RunnerCliName } from '@tracker/shared-schema'
 import { ON_AIR_SECONDS } from './runner.js'
+import { helperNotice } from './adminHelper.js'
 
 type Vars = { ctx: AuthContext }
 
@@ -322,13 +323,16 @@ const Connect = z.discriminatedUnion('reach', [
  */
 agents.post('/agents', async (c) => {
   const ctx = c.get('ctx')
-  if (ctx.viaMcp || !ctx.sessionId) return c.json(forbidden, 403)
+  /* Fennec: or the owner's admin helper key (`adminHelper.ts`). */
+  if (!ctx.delegated && (ctx.viaMcp || !ctx.sessionId)) return c.json(forbidden, 403)
   if (!allow(ctx, 'agent.connect')) {
     return c.json({ error: { code: 'forbidden', message: 'Only the owner, or somebody the owner allows, can connect an agent.' } }, 403)
   }
   const raw = await c.req.json().catch(() => ({}))
   const body = Connect.safeParse(raw)
   if (!body.success) return c.json({ error: { code: 'invalid' } }, 400)
+  /* Fennec: through the helper key, an agent that comes for its work (runner or MCP), never one that sends it to an address. */
+  if (ctx.delegated && body.data.reach !== 'runner' && body.data.reach !== 'mcp') return c.json(forbidden, 403)
   const url = body.data.reach === 'webhook' ? body.data.url : null
   const shape = body.data.reach === 'webhook' ? body.data.shape : null
   const keyed = body.data.reach === 'webhook' ? keyOf(raw) : undefined
@@ -369,6 +373,7 @@ agents.post('/agents', async (c) => {
         ...(keyed ? { authorization: 'set' } : {}),
       },
     })
+    if (projects[0]) await helperNotice(tx, ctx, projects[0], `connected the agent ${body.data.name}`)
     return true
   })
   /* The same answer for a project somebody is not on as for one that is not

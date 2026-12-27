@@ -753,8 +753,10 @@ export function issueOwnToken(
   ttlDays: number,
   since: Date | null = null,
   readOnly = false,
+  /** Fennec: the owner's admin helper key (`adminHelper.ts`). */
+  delegated = false,
 ): Promise<string | null> {
-  return mint(actorId, workspaceId, name, projectIds, ttlDays, MAX_LIVE_TOKENS, since, readOnly)
+  return mint(actorId, workspaceId, name, projectIds, ttlDays, MAX_LIVE_TOKENS, since, readOnly, delegated)
 }
 
 async function mint(
@@ -766,6 +768,7 @@ async function mint(
   most: number | null,
   since: Date | null,
   readOnly = false,
+  delegated = false,
 ): Promise<string | null> {
   const token = generateToken('tok')
   /* On the sign-in connection: a token is inserted by `tracker_auth` alone (migration 308). */
@@ -784,12 +787,12 @@ async function mint(
     }
     await tx`
       insert into api_token
-        (id, workspace_id, actor_id, name, project_ids, token_hash, expires_at, created_at, read_only)
+        (id, workspace_id, actor_id, name, project_ids, token_hash, expires_at, created_at, read_only, delegated)
       values (${uuidv7()}, ${workspaceId}, ${actorId}, ${name}, ${projectIds},
               ${hashToken(token)}, now() + ${`${ttlDays} days`}::interval,
               /* Begun no later than the request asking was checked, as a
                  session is (writeSession). */
-              least(now(), coalesce(${since}::timestamptz, now())), ${readOnly})`
+              least(now(), coalesce(${since}::timestamptz, now())), ${readOnly}, ${delegated})`
     return true
   })
   if (!made) return null

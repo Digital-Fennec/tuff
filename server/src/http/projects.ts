@@ -26,6 +26,7 @@ import { connectorOf, mayGive, othersSaid, workFromSaid, type WorkFrom } from '.
 import { isMoment, pageSize, spendOn } from './limits.js'
 import { SAMPLE, STARTING, doc, listName, type Label } from '../templates.js'
 import { asLanguage, languageOf, type Language } from '../words.js'
+import { helperNotice } from './adminHelper.js'
 
 type Vars = { ctx: AuthContext }
 export const projects = new Hono<{ Variables: Vars }>()
@@ -234,6 +235,7 @@ projects.post('/projects', async (c) => {
                 ${tx.json(doc(...(said?.doc ?? plan.doc).body) as never)})`
     }
     await record(tx, ctx, 'project.create', { projectId: id, objectType: 'project', objectId: id })
+    await helperNotice(tx, ctx, id, 'created this project')
   })
   return c.json({ id, name: body.data.name, tools, calendar, slug: made.slug, key: made.key }, 201)
 })
@@ -1064,11 +1066,14 @@ projects.get('/projects/:id/members', async (c) => {
 projects.post('/projects/:id/members', async (c) => {
   const ctx = c.get('ctx')
   const id = c.req.param('id')
-  if (!allow(ctx, 'project.member.add', { inProject: true })) {
+  /* Fennec: the admin helper key is asked below, once it is known whether the one added is an agent. */
+  if (!ctx.delegated && !allow(ctx, 'project.member.add', { inProject: true })) {
     return c.json({ error: { code: 'forbidden' } }, 403)
   }
   const body = z.object({ actor_id: z.uuid(), rights: z.array(Right).optional() }).safeParse(await c.req.json().catch(() => ({})))
   if (!body.success) return c.json({ error: { code: 'invalid' } }, 400)
+  /* Fennec: never rights chosen through the helper key: what joining gives, and no more. */
+  if (ctx.delegated && body.data.rights !== undefined) return c.json({ error: { code: 'forbidden' } }, 403)
   // Adding a colleague is a member's to do; deciding what they may do here
   // belongs to whoever runs the project. Left out, they arrive with the
   // ordinary two.
@@ -1095,6 +1100,12 @@ projects.post('/projects/:id/members', async (c) => {
       where workspace_id = ${ctx.workspaceId} and actor_id = ${body.data.actor_id}
         and deleted_at is null`
     if (!already) return false
+    /* Fennec: through the helper key, an agent account and never a person. */
+    if (ctx.delegated) {
+      const [g] = await tx<{ agent: boolean }[]>`
+        select exists (select 1 from agent where actor_id = ${body.data.actor_id} and deleted_at is null) as agent`
+      if (!allow(ctx, 'project.member.add', { inProject: true, targetAgent: g?.agent === true })) return 'person' as const
+    }
     /* An agent goes only where whoever connected it is: it is their eyes
        there. The rows' own trigger holds this too. */
     const [outside] = await tx<{ out: boolean }[]>`
@@ -1125,8 +1136,12 @@ projects.post('/projects/:id/members', async (c) => {
       })
     }
     await record(tx, ctx, 'project.member.add', { projectId: id, meta: { actor_id: body.data.actor_id } })
+    if (fresh.length) await helperNotice(tx, ctx, id, 'added an agent to this project')
     return true
   })
+  if (added === 'person') {
+    return c.json({ error: { code: 'forbidden', message: 'The admin helper key can only add agents to a project.' } }, 403)
+  }
   if (added === 'agent') {
     return c.json({ error: { code: 'forbidden', message: 'An agent can only join projects the person who connected it is on.' } }, 403)
   }

@@ -110,6 +110,7 @@ import { usedAs } from './used.js'
 import { hostOf, usableHere } from '../host.js'
 import { verifyAccessToken } from '../auth/tokens.js'
 import { oneAssignee } from '../oneAssignee.js'
+import { HELPER_CAPPED, HELPER_REFUSED, helperMaySend, helperUse } from './adminHelper.js'
 
 type Vars = { ctx: AuthContext }
 
@@ -768,6 +769,11 @@ app.use('/api/*', async (c, next) => {
     !allow(ctx, 'write')
   )
     return c.json(READ_ONLY, 403)
+  /* Fennec: the admin helper key sends its three requests and nothing else, each one counted and logged. */
+  if (ctx.delegated && c.req.method !== 'GET' && c.req.method !== 'HEAD') {
+    if (!helperMaySend(c.req.method, c.req.path)) return c.json(HELPER_REFUSED, 403)
+    if (!(await helperUse(ctx, c.req.method, c.req.path))) return c.json(HELPER_CAPPED, 429)
+  }
   /* Kept short: it travels inside an 8 kB NOTIFY payload with the event. */
   const tab = c.req.header('x-tab')
   c.set('ctx', tab ? { ...ctx, tab: tab.slice(0, 32) } : ctx)

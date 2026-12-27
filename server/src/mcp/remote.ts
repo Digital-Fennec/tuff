@@ -27,7 +27,8 @@ remote.post('/mcp', async (c) => {
   /* Only a token: a session's signed token belongs to a window, and the
      matrix's refusals for connected tools are keyed on a token. The 401
      says where to sign in, which is how a client finds out. */
-  if (!ctx?.viaMcp) {
+  /* Fennec: never the admin helper key, which is for its three REST requests alone. */
+  if (!ctx?.viaMcp || ctx.delegated) {
     c.header('www-authenticate', `Bearer resource_metadata="${origin(c)}/.well-known/oauth-protected-resource"`)
     return c.json({ error: 'invalid_token', error_description: 'Connect Tuff to get a token.' }, 401)
   }

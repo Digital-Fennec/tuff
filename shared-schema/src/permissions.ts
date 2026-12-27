@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import { Role } from './enums.js'
+import { delegatedCan } from './delegated.js'
+export { DELEGATED_MAY, delegatedCan } from './delegated.js'
 
 /**
  * Every action the product checks. The permission matrix, as data.
@@ -810,6 +812,10 @@ export type PermissionInput = {
    * reaches past its workspace (`NEVER_ON_A_HOST`), wherever it is used.
    */
   onAHost?: boolean
+  /** Fennec: the owner's admin helper key, answered from `DELEGATED_MAY` alone (`delegated.ts`). */
+  delegated?: boolean
+  /** Fennec: whether the one being put on a project is an agent account, said by the server from the row. */
+  targetAgent?: boolean
 }
 
 /**
@@ -1139,6 +1145,7 @@ export function can(action: Action, input: PermissionInput): boolean {
   const { settings } = input
   let { role } = input
 
+  if (input.delegated) return delegatedCan(action, input, can)
   if (input.board) return ON_A_BOARD.includes(action)
   if (input.feedbackPage) return input.onItsPage === true && ON_A_FEEDBACK_PAGE.includes(action)
   /* A connection that only reads: the closed list, then the rest of the
